@@ -1,0 +1,6 @@
+PySide6>=6.6
+pynput>=1.7
+pyperclip>=1.8
+uiautomation>=2.0
+# 可选：第二级 WM_COPY 读取（不装则自动跳过该级，不影响主流程）
+pywin32>=306

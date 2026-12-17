@@ -1,0 +1,86 @@
+# selection-translate —— 划词翻译悬浮窗
+
+像豆包那样的**跨应用划词翻译**：在任意软件里选中一段文字，松手后鼠标旁弹出一个小浮窗，点「翻译」即刻得到译文。专注翻译一件事，无需切换应用、无需复制粘贴。
+
+> 背景：WorkBuddy 是闭源应用，没有开放划词/悬浮窗接口，无法直接给它加这个功能。本工具作为独立桌面程序实现同等能力，跨 Word / 浏览器 / 微信 / IDE / PDF 等所有应用生效。
+
+## 功能
+
+- **划词自动弹出**：鼠标选中文字松手即在旁边出现浮窗（和豆包一致）
+- **翻译**：MyMemory 免费接口，无需 API Key；结果可复制
+- **多语言**：点「语言」循环切换 英/西/日/韩/法/德/俄/葡
+- **不打扰**：浮窗无边框、置顶、不抢焦点，10 秒无操作自动消失
+- **智能跳过**：终端、资源管理器、桌面不弹窗，避免误复制文件
+- **托盘常驻**：右下角托盘图标，可退出
+
+## 三级选区读取（决定覆盖率的关键）
+
+| 级别 | 方式 | 覆盖 | 是否碰剪贴板 |
+|---|---|---|---|
+| 1 | UI Automation `TextPattern.GetSelection()` | Office / 记事本 / VS Code / WPF 等原生应用 | 否 |
+| 2 | `WM_COPY` 消息 | 部分老式编辑框 | 临时占用 |
+| 3 | 合成 Ctrl+C + 序列号检测 | Chromium 浏览器正文、Electron 应用 | 是（占用不还原） |
+
+第 3 级可在 `core/config.py` 的 `ENABLE_CLIPBOARD_FALLBACK` 关闭——关掉后浏览器正文不弹窗，但绝不碰剪贴板。
+
+## 安装
+
+需要 Windows + Python 3.10+。
+
+```powershell
+pip install -r requirements.txt
+```
+
+直接运行：
+
+```powershell
+python main.py
+```
+
+开机自启（后台无窗口）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup_autostart.ps1
+```
+
+取消自启：上面命令加 `-Remove`。
+
+## 使用
+
+1. 运行后托盘出现图标，程序常驻后台
+2. 在任意应用里用鼠标选中一段文字（拖选 >5px，单击不触发）
+3. 松手后鼠标旁弹出浮窗，显示选中内容预览
+4. 点「翻译」→ 显示译文；点「语言」切换目标语种；点「复制」复制译文
+5. 点 ✕ / 按 Esc / 点击别处 / 移开鼠标超时 自动关闭
+
+## 配置
+
+都在 `core/config.py`：
+
+- `LANGS`：目标语言列表
+- `DRAG_THRESHOLD`：划选判定像素（默认 5）
+- `AUTO_HIDE_MS`：自动隐藏毫秒（默认 10000）
+- `SKIP_PROCESSES` / `SKIP_CLASSES`：跳过的应用
+- `ENABLE_CLIPBOARD_FALLBACK`：是否允许合成 Ctrl+C 兜底
+
+## 自测
+
+```powershell
+python tests\test_core.py
+```
+
+验证模块导入、PySide6 浮窗可创建（offscreen 模式）及翻译链路（需联网）。
+
+## 换翻译引擎
+
+翻译集中在 `core/translator.py` 的 `Translator._call_api()`，替换成 DeepL / 大模型等即可，界面与划词逻辑无需改动。
+
+## 已知限制
+
+- 管理员权限运行的应用（任务管理器、部分游戏）：需以同等权限运行本工具才能读到选区（UIPI 限制）
+- 截图式文字（扫描 PDF、图片）：无法读取，因为没有真正的文本选区
+- 第三级兜底会占用剪贴板（但不破坏——选区会留在剪贴板里，Ctrl+V 可得）
+
+## 许可
+
+MIT
