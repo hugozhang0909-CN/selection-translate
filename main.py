@@ -116,6 +116,9 @@ class Bubble(QWidget):
         self.result_label = QLabel("点「翻译」查看结果")
         self.result_label.setWordWrap(True)
         self.result_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        # 顶部左对齐：QScrollArea 的 widgetResizable 会把 label 拉伸到滚动区高度，
+        # QLabel 默认垂直居中会让短句看起来靠下，这里强制文字贴顶贴左。
+        self.result_label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.result_label.setStyleSheet(
             "color:#1e293b;font-size:14px;line-height:150%;"
             "background:transparent;padding:4px 6px 4px 2px;"
