@@ -94,21 +94,31 @@ class Bubble(QWidget):
         self.hide_timer.setSingleShot(True)
         self.hide_timer.timeout.connect(self.hide)
 
+    # 清新配色：雾蓝白毛玻璃面板 + 深石板色文字 + 薄荷绿主按钮
+    _PANEL = (255, 255, 255, 250)
+    _SHADOW = (15, 23, 42, 34)
+    _BORDER = (203, 213, 225)
+
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 10, 14, 10)
-        root.setSpacing(6)
+        root.setContentsMargins(16, 12, 16, 16)
+        root.setSpacing(8)
 
+        # 顶部：原文预览（中灰，底部一条淡分隔线）
         self.hint = QLabel("选中了文字")
-        self.hint.setStyleSheet("color: #d8d8d8; font-size: 12px;")
+        self.hint.setStyleSheet(
+            "color:#64748b;font-size:12px;padding:0 2px 6px 2px;"
+            "border-bottom:1px solid #e8edf3;"
+        )
         root.addWidget(self.hint)
 
-        # 译文区：放进可滚动区域，宽度更宽，超长文本可滚动查看全文
+        # 译文区：可滚动，浅底深字（关键：深色文字，避免白底白字），长文可全文查看
         self.result_label = QLabel("点「翻译」查看结果")
         self.result_label.setWordWrap(True)
         self.result_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.result_label.setStyleSheet(
-            "color: #ffffff; font-size: 14px; line-height: 140%; padding-right: 4px;"
+            "color:#1e293b;font-size:14px;line-height:150%;"
+            "background:transparent;padding:4px 6px 4px 2px;"
         )
         self.result_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
 
@@ -119,9 +129,9 @@ class Bubble(QWidget):
         self.result_scroll.setWidget(self.result_label)
         self.result_scroll.setStyleSheet(
             "QScrollArea{background:transparent;border:0;}"
-            "QScrollBar:vertical{background:transparent;width:8px;margin:0;}"
-            "QScrollBar::handle:vertical{background:#6a6a70;border-radius:4px;min-height:24px;}"
-            "QScrollBar::handle:vertical:hover{background:#8a8a92;}"
+            "QScrollBar:vertical{background:transparent;width:8px;margin:2px 0;}"
+            "QScrollBar::handle:vertical{background:#cbd5e1;border-radius:4px;min-height:24px;}"
+            "QScrollBar::handle:vertical:hover{background:#94a3b8;}"
             "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
             "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}"
         )
@@ -131,8 +141,9 @@ class Bubble(QWidget):
         self.result_scroll.setMinimumWidth(config.BUBBLE_CONTENT_WIDTH)
         self.result_scroll.setMaximumWidth(config.BUBBLE_CONTENT_WIDTH)
 
+        # 底部按钮：语言=雾蓝 / 翻译=薄荷绿主按钮 / 复制、关闭=浅灰
         row = QHBoxLayout()
-        row.setSpacing(6)
+        row.setSpacing(8)
         self.lang_btn = QPushButton("语言: 英")
         self.lang_btn.clicked.connect(self.cycle_lang)
         translate_btn = QPushButton("翻译")
@@ -140,15 +151,31 @@ class Bubble(QWidget):
         copy_btn = QPushButton("复制")
         copy_btn.clicked.connect(self.copy_result)
         close_btn = QPushButton("✕")
-        close_btn.setMaximumWidth(28)
+        close_btn.setMaximumWidth(30)
         close_btn.clicked.connect(self.hide)
+
+        base = (
+            "QPushButton{border:0;border-radius:8px;padding:7px 12px;"
+            "font-size:13px;font-weight:600;}"
+        )
+        self.lang_btn.setStyleSheet(
+            base + "QPushButton{background:#e0f2fe;color:#0369a1;}"
+            "QPushButton:hover{background:#bae6fd;}"
+        )
+        translate_btn.setStyleSheet(
+            base + "QPushButton{background:#0d9488;color:#ffffff;}"
+            "QPushButton:hover{background:#0f766e;}"
+        )
+        copy_btn.setStyleSheet(
+            base + "QPushButton{background:#f1f5f9;color:#334155;}"
+            "QPushButton:hover{background:#e2e8f0;}"
+        )
+        close_btn.setStyleSheet(
+            base + "QPushButton{background:#f1f5f9;color:#64748b;}"
+            "QPushButton:hover{background:#e2e8f0;}"
+        )
         for b in (self.lang_btn, translate_btn, copy_btn, close_btn):
             b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet(
-                "QPushButton{background:#3a3a3d;color:#fff;border:0;border-radius:6px;"
-                "padding:5px 10px;font-size:12px;}"
-                "QPushButton:hover{background:#505054;}"
-            )
             row.addWidget(b)
         root.addLayout(row)
         self.refresh_lang_label()
@@ -156,9 +183,16 @@ class Bubble(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setBrush(QColor(38, 38, 42, 240))
-        painter.setPen(QPen(QColor(90, 90, 96), 1))
-        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 12, 12)
+        # 为底部阴影留出空间
+        rect = self.rect().adjusted(2, 2, -2, -4)
+        # 柔和投影
+        painter.setBrush(QColor(*self._SHADOW))
+        painter.setPen(Qt.NoPen)
+        painter.drawRoundedRect(rect.translated(0, 3), 14, 14)
+        # 主面板：近白毛玻璃 + 雾蓝描边
+        painter.setBrush(QColor(*self._PANEL))
+        painter.setPen(QPen(QColor(*self._BORDER), 1))
+        painter.drawRoundedRect(rect, 14, 14)
 
     def _fit_result(self) -> None:
         """按译文行数自适应高度，最多占屏幕可用高度的固定比例，超出则滚动。"""
