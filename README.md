@@ -51,6 +51,8 @@ pip install -r requirements.txt
 python main.py
 ```
 
+**一键启动（推荐）**：双击项目根目录的 `一键启动.bat` 即可。它会自动定位 Python、检查并按需安装依赖、防止重复启动，然后以无黑框方式常驻托盘。用完在托盘图标右键退出即可；下次再双击就能重新启动。
+
 开机自启（后台无窗口）：
 
 ```powershell
