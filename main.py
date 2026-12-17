@@ -483,12 +483,23 @@ class App(QObject):
         if text and text.strip():
             self.bubble.show_near_cursor(text.strip(), QPoint(x, y))
             return
-        # 第四级：拿不到文本选区 —— 多半是图片/截图里的字，截图该矩形做 OCR
-        if config.ENABLE_OCR_FALLBACK and ocr.available():
-            pad = config.OCR_PADDING
-            bbox = (min(px, x) - pad, min(py, y) - pad,
-                    max(px, x) + pad, max(py, y) + pad)
-            self._start_ocr(bbox, QPoint(x, y))
+        # 第四级：拿不到文本选区 —— 可能是图片/截图里的字。
+        # 误判防护：划选矩形够大 + （可选）前台是图片/文档类应用，才尝试 OCR。
+        if not (config.ENABLE_OCR_FALLBACK and ocr.available()):
+            return
+        w, h = abs(x - px), abs(y - py)
+        if w < config.OCR_MIN_DRAG_W or h < config.OCR_MIN_DRAG_H:
+            return  # 太小的拖动：普通误操作，忽略
+        if config.OCR_DRAG_ONLY_IMAGE_APPS:
+            try:
+                if not selector.is_image_app():
+                    return  # 非图片类应用里划不到文本 = 空白区域，不触发 OCR
+            except Exception:
+                return
+        pad = config.OCR_PADDING
+        bbox = (min(px, x) - pad, min(py, y) - pad,
+                max(px, x) + pad, max(py, y) + pad)
+        self._start_ocr(bbox, QPoint(x, y), silent=config.OCR_SILENT_ON_EMPTY)
 
     def start_capture(self) -> None:
         """托盘「截图 OCR 翻译」：全屏框选区域。"""
@@ -507,31 +518,41 @@ class App(QObject):
     def _on_captured(self, bbox: tuple[int, int, int, int], pos: QPoint) -> None:
         QTimer.singleShot(60, lambda: self._start_ocr(bbox, pos))
 
-    def _start_ocr(self, bbox: tuple[int, int, int, int], pos: QPoint) -> None:
-        self.bubble.show_loading(pos)
+    def _start_ocr(self, bbox: tuple[int, int, int, int], pos: QPoint,
+                   silent: bool = False) -> None:
+        # 静默模式（划选自动触发）：先不弹「识别中」窗，识别到文字才显示，
+        # 避免每次在空白处拖动都闪出提示。主动框选（托盘）则立即显示。
+        if not silent:
+            self.bubble.show_loading(pos)
         worker = OcrWorker(bbox)
         thread = QThread(self)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        worker.done.connect(lambda t: self._on_ocr_done(t, pos))
-        worker.failed.connect(self._on_ocr_failed)
+        worker.done.connect(lambda t: self._on_ocr_done(t, pos, silent))
+        worker.failed.connect(lambda m: self._on_ocr_failed(m, silent))
         worker.done.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
         self._ocr_threads.append(thread)
         thread.start()
 
-    def _on_ocr_done(self, text: str, pos: QPoint) -> None:
-        if not text:
+    def _on_ocr_done(self, text: str, pos: QPoint, silent: bool = False) -> None:
+        if not text or not text.strip():
+            if silent:
+                return  # 划选自动 OCR 识别不到文字：静默，绝不打扰
+            self.bubble.show_loading(pos)
             self.bubble.hint.setText("OCR 未识别到文字")
             self.bubble.result_label.setText("请用「截图 OCR 翻译」框选含文字的区域")
             self.bubble.hide_timer.start(config.AUTO_HIDE_MS)
             return
-        self.bubble.show_near_cursor(text, pos, source="OCR")
+        self.bubble.show_near_cursor(text.strip(), pos, source="OCR")
         if config.OCR_AUTO_TRANSLATE:
             self.bubble.do_translate()
 
-    def _on_ocr_failed(self, msg: str) -> None:
+    def _on_ocr_failed(self, msg: str, silent: bool = False) -> None:
+        if silent:
+            return
+        self.bubble.show_loading(QCursor_pos())
         self.bubble.hint.setText("OCR 失败")
         self.bubble.result_label.setText(msg[:80])
         self.bubble.hide_timer.start(config.AUTO_HIDE_MS)

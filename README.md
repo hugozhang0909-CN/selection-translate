@@ -10,7 +10,7 @@
 - **截图 OCR 补全**：图片/截图/扫描 PDF 里选不中的字——划过去即自动截图识别；或用托盘「截图 OCR 翻译」框选任意区域
 - **翻译**：MyMemory 免费接口，无需 API Key；结果可复制；OCR 出字后默认直接翻译
 - **长文全文显示**：译文区宽 520px，高度随内容自适应，超长自动出滚动条可全文滚动查看；长文停留时间自动延长到 30 秒，复制保留全文
-- **多语言**：点「语言」循环切换 英/西/日/韩/法/德/俄/葡
+- **多语言双向翻译**：点「语言」循环切换 英/中/西/日/韩/法/德/俄/葡。默认中文→外语；切到「中」则是**外语→中文**，源语言自动识别（中/日/韩/俄按字符判定，英/西/法/德/葡等拉丁语由接口自动纠错）
 - **清新界面**：白色毛玻璃面板 + 深石板色清晰文字 + 雾蓝/薄荷绿点缀，柔和阴影；译文对比度高、长文易读（修复了早期白底白字问题）
 - **不打扰**：浮窗无边框、置顶、不抢焦点，10 秒无操作自动消失
 - **智能跳过**：终端、资源管理器、桌面不弹窗，避免误复制文件
@@ -36,6 +36,12 @@
 2. **主动框选**：托盘图标 →「截图 OCR 翻译」→ 全屏遮罩上拖框选区域 → 识别并翻译（Esc 取消）
 
 OCR 相关开关都在 `core/config.py`：`ENABLE_OCR_FALLBACK`、`OCR_PADDING`、`OCR_AUTO_TRANSLATE`。
+
+**避免空白处误触 OCR**（划选自动 OCR 的防护，均可配置）：
+- 划选矩形需 ≥ `OCR_MIN_DRAG_W`(30) × `OCR_MIN_DRAG_H`(12) 像素，太小的拖动直接忽略
+- `OCR_DRAG_ONLY_IMAGE_APPS=True`（默认）：只有前台是浏览器 / PDF / 微信 / Office 等图片文档类应用（`OCR_IMAGE_APP_KEYWORDS`）时，划选不到文本才尝试 OCR；在记事本、资源管理器、终端等空白处拖动**不会**触发
+- `OCR_SILENT_ON_EMPTY=True`（默认）：划选 OCR 识别不到文字时静默关闭，不弹「识别中 / 未识别到」窗打扰
+- 需要任意应用都尝试划选 OCR，把 `OCR_DRAG_ONLY_IMAGE_APPS` 设为 `False`；任何时候都可用托盘「截图 OCR 翻译」主动框选，不受这些限制
 
 ## 安装
 
@@ -81,7 +87,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_autostart.ps1
 
 都在 `core/config.py`：
 
-- `LANGS`：目标语言列表
+- `LANGS`：目标语言列表（含 `zh` 中文，用于外语→中文；源语言由 `translator.py` 的 `detect_source_lang()` 自动识别）
 - `DRAG_THRESHOLD`：划选判定像素（默认 5）
 - `AUTO_HIDE_MS`：自动隐藏毫秒（默认 10000）
 - `SKIP_PROCESSES` / `SKIP_CLASSES`：跳过的应用

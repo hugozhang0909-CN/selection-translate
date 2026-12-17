@@ -22,7 +22,22 @@ HTTP_TIMEOUT = 12
 LANG_PAIR = {
     "en": "en", "es": "es", "ja": "ja", "ko": "ko",
     "fr": "fr", "de": "de", "ru": "ru", "pt": "pt",
+    "zh": "zh-CN",  # 目标：中文（外语 -> 中文）
 }
+
+# MyMemory 不支持 auto 作为源语言；用字符特征粗判源语言。
+# 拉丁语系（西/法/德/葡/英）无法可靠细分，统一用 en——实测 MyMemory
+# 对 "en|zh-CN" 里的西/法文仍能正确译中，容错良好。
+def detect_source_lang(text: str) -> str:
+    if any("\u3040" <= ch <= "\u30ff" for ch in text):   # 日文假名
+        return "ja"
+    if any("\uac00" <= ch <= "\ud7af" for ch in text):   # 韩文
+        return "ko"
+    if any("\u0400" <= ch <= "\u04ff" for ch in text):   # 西里尔（俄）
+        return "ru"
+    if any("\u4e00" <= ch <= "\u9fff" for ch in text):   # 汉字
+        return "zh-CN"
+    return "en"  # 拉丁字母：西/法/德/葡/英统一，MyMemory 自动纠错
 
 # 磁盘缓存放在 %LOCALAPPDATA%\selection-translate\cache.txt
 CACHE_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "selection-translate" / "cache.txt"
@@ -57,9 +72,11 @@ class Translator:
     @staticmethod
     def _call_api(text: str, lang: str) -> str:
         target = LANG_PAIR.get(lang, lang)
+        # 目标是中文：源语言由文本检测（外语->中文）；否则源固定中文（中文->外语）
+        source = detect_source_lang(text) if target == "zh-CN" else "zh-CN"
         params = urllib.parse.urlencode({
             "q": text,
-            "langpair": f"zh-CN|{target}",
+            "langpair": f"{source}|{target}",
             "de": "selection-translate@users.noreply.github.com",
         })
         req = urllib.request.Request(

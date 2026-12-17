@@ -63,6 +63,13 @@ def should_skip() -> bool:
     return False
 
 
+def is_image_app() -> bool:
+    """前台是否是「图片/文档查看类」应用——划选 OCR 只在这些场景才考虑触发。"""
+    proc, cls = foreground_info()
+    target = f"{proc} {cls}"
+    return any(k in target for k in config.OCR_IMAGE_APP_KEYWORDS)
+
+
 def _uia_selection() -> str | None:
     """第一级：UI Automation 读取，零侵入。失败返回 None。"""
     try:

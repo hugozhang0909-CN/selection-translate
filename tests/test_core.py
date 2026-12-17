@@ -14,7 +14,11 @@ sys.path.insert(0, str(ROOT))
 def test_translator():
     from core.translator import Translator
     t = Translator()
-    cases = [("你好世界", "en"), ("早上好", "es"), ("谢谢你", "ja")]
+    # 中文 -> 外语，以及外语 -> 中文
+    cases = [
+        ("你好世界", "en"), ("早上好", "es"), ("谢谢你", "ja"),
+        ("Thank you very much", "zh"), ("こんにちは世界", "zh"),
+    ]
     ok = 0
     for text, lang in cases:
         try:
@@ -31,7 +35,8 @@ def test_modules_import():
     from core import config, selector  # noqa: F401
     from core.config import LANGS, DEFAULT_LANG
     assert any(code == DEFAULT_LANG for code, _ in LANGS)
-    print(f"  配置语言数: {len(LANGS)}, 默认: {DEFAULT_LANG}")
+    assert any(code == "zh" for code, _ in LANGS), "缺少中文目标语言"
+    print(f"  配置语言数: {len(LANGS)}, 默认: {DEFAULT_LANG}, 含中文: True")
     print(f"  selector 导入 OK, foreground_info: {selector.foreground_info()}")
     return True
 

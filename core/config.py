@@ -3,8 +3,8 @@
 
 # 目标语言循环（MyMemory langpair 目标代码 + 中文标记）
 LANGS = [
-    ("en", "英"), ("es", "西"), ("ja", "日"), ("ko", "韩"),
-    ("fr", "法"), ("de", "德"), ("ru", "俄"), ("pt", "葡"),
+    ("en", "英"), ("zh", "中"), ("es", "西"), ("ja", "日"),
+    ("ko", "韩"), ("fr", "法"), ("de", "德"), ("ru", "俄"), ("pt", "葡"),
 ]
 DEFAULT_LANG = "en"
 
@@ -44,3 +44,24 @@ ENABLE_OCR_FALLBACK = True
 OCR_PADDING = 6
 # OCR 出文字后是否立即翻译（False 则只显示识别结果，由用户点「翻译」）
 OCR_AUTO_TRANSLATE = True
+
+# ---- 划选自动 OCR 的误判防护 ----
+# 划选矩形至少多大才尝试 OCR（小于此尺寸视为普通拖动/误操作）
+OCR_MIN_DRAG_W = 30
+OCR_MIN_DRAG_H = 12
+# 划选自动 OCR 前，是否要求前台是"图片/文档查看类"应用。
+# True=更保守、误判少（推荐）；这些应用里划选不到文本才做 OCR。
+# False=任意应用划选不到文本都尝试 OCR（误判多，不推荐）。
+OCR_DRAG_ONLY_IMAGE_APPS = True
+# 划选自动 OCR 识别不到文字时静默关闭（不弹「识别中」「未识别到」窗）
+OCR_SILENT_ON_EMPTY = True
+# 允许自动划选 OCR 的进程/类名关键词（命中任一才触发；配合上面的开关）
+OCR_IMAGE_APP_KEYWORDS = {
+    "chrome", "msedge", "firefox",          # 浏览器里看图/PDF
+    "acrobat", "acrord32", "sumatrapdf",    # PDF 阅读器
+    "foxit", "pdf", "edge",
+    "photos", "photoviewer", "paint", "mspaint",
+    "imageviewer", "windows.photos", "feishu", "weixin", "wechat",
+    "qq", "dingtalk", "wps", "word", "excel", "powerpoint",
+    "onerender", "draw", "photosapp",
+}
