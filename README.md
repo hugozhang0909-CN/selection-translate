@@ -9,6 +9,7 @@
 - **划词自动弹出**：鼠标选中文字松手即在旁边出现浮窗（和豆包一致）
 - **截图 OCR 补全**：图片/截图/扫描 PDF 里选不中的字——划过去即自动截图识别；或用托盘「截图 OCR 翻译」框选任意区域
 - **翻译**：MyMemory 免费接口，无需 API Key；结果可复制；OCR 出字后默认直接翻译
+- **长文全文显示**：译文区宽 520px，高度随内容自适应，超长自动出滚动条可全文滚动查看；长文停留时间自动延长到 30 秒，复制保留全文
 - **多语言**：点「语言」循环切换 英/西/日/韩/法/德/俄/葡
 - **不打扰**：浮窗无边框、置顶、不抢焦点，10 秒无操作自动消失
 - **智能跳过**：终端、资源管理器、桌面不弹窗，避免误复制文件
@@ -82,6 +83,8 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_autostart.ps1
 - `AUTO_HIDE_MS`：自动隐藏毫秒（默认 10000）
 - `SKIP_PROCESSES` / `SKIP_CLASSES`：跳过的应用
 - `ENABLE_CLIPBOARD_FALLBACK`：是否允许合成 Ctrl+C 兜底
+- `BUBBLE_CONTENT_WIDTH` / `BUBBLE_MAX_HEIGHT_RATIO`：译文区宽度 / 最大高度占屏比（长文滚动阈值）
+- `LONG_TEXT_THRESHOLD` / `LONG_TEXT_HIDE_MS`：长文判定字符数 / 长文停留时间
 
 ## 自测
 
