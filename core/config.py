@@ -17,6 +17,12 @@ SELECT_SETTLE_MS = 60
 # 浮窗无操作自动隐藏（毫秒）
 AUTO_HIDE_MS = 10000
 
+# 浮窗尺寸与长文显示
+BUBBLE_CONTENT_WIDTH = 520      # 译文区宽度（px），比原来 360 更宽
+BUBBLE_MAX_HEIGHT_RATIO = 0.60  # 译文区最大高度占屏幕可用高度比例，超出则滚动
+LONG_TEXT_THRESHOLD = 120       # 译文超过此字符数视为长文
+LONG_TEXT_HIDE_MS = 30000       # 长文自动隐藏时间延长到 30 秒（鼠标移入则暂停）
+
 # 跳过划词的应用（进程名小写，含匹配）：终端/资源管理器/桌面，避免误复制文件
 SKIP_PROCESSES = {
     "explorer.exe", "cmd.exe", "powershell.exe", "pwsh.exe",

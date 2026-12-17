@@ -22,7 +22,7 @@ from PySide6.QtCore import Qt, QPoint, QRect, QTimer, QThread, Signal, QObject
 from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QColor, QPen
 from PySide6.QtWidgets import (
     QApplication, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
-    QPushButton, QSystemTrayIcon, QMenu,
+    QPushButton, QSystemTrayIcon, QMenu, QScrollArea, QSizePolicy,
 )
 
 from core import config, selector, ocr
@@ -101,12 +101,33 @@ class Bubble(QWidget):
         self.hint.setStyleSheet("color: #d8d8d8; font-size: 12px;")
         root.addWidget(self.hint)
 
+        # 译文区：放进可滚动区域，宽度更宽，超长文本可滚动查看全文
         self.result_label = QLabel("点「翻译」查看结果")
         self.result_label.setWordWrap(True)
-        self.result_label.setMaximumWidth(360)
         self.result_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.result_label.setStyleSheet("color: #ffffff; font-size: 14px;")
-        root.addWidget(self.result_label)
+        self.result_label.setStyleSheet(
+            "color: #ffffff; font-size: 14px; line-height: 140%; padding-right: 4px;"
+        )
+        self.result_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+
+        self.result_scroll = QScrollArea()
+        self.result_scroll.setWidgetResizable(True)
+        self.result_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.result_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.result_scroll.setWidget(self.result_label)
+        self.result_scroll.setStyleSheet(
+            "QScrollArea{background:transparent;border:0;}"
+            "QScrollBar:vertical{background:transparent;width:8px;margin:0;}"
+            "QScrollBar::handle:vertical{background:#6a6a70;border-radius:4px;min-height:24px;}"
+            "QScrollBar::handle:vertical:hover{background:#8a8a92;}"
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}"
+        )
+        root.addWidget(self.result_scroll, 1)
+
+        # 固定内容宽度；高度由 _fit_result 按文本自适应、按屏幕封顶
+        self.result_scroll.setMinimumWidth(config.BUBBLE_CONTENT_WIDTH)
+        self.result_scroll.setMaximumWidth(config.BUBBLE_CONTENT_WIDTH)
 
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -137,6 +158,37 @@ class Bubble(QWidget):
         painter.setPen(QPen(QColor(90, 90, 96), 1))
         painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 12, 12)
 
+    def _fit_result(self) -> None:
+        """按译文行数自适应高度，最多占屏幕可用高度的固定比例，超出则滚动。"""
+        from PySide6.QtGui import QFontMetrics
+
+        fm = QFontMetrics(self.result_label.font())
+        text = self.result_label.text() or " "
+        # 用固定内容宽度计算换行高度（不依赖 viewport 实时宽度，窗口未显示时也准确）
+        text_width = config.BUBBLE_CONTENT_WIDTH - 24
+        line_h = fm.lineSpacing()
+        doc_h = 0
+        for para in text.split("\n"):
+            lines = fm.boundingRect(
+                0, 0, text_width, 100000,
+                Qt.TextWordWrap, para or " ",
+            ).height()
+            doc_h += max(lines, line_h)
+        doc_h += 16  # 上下 padding
+
+        screen = QGuiApplication.screenAt(self.pos()) or QGuiApplication.primaryScreen()
+        cap = max(120, int(screen.availableGeometry().height()
+                           * config.BUBBLE_MAX_HEIGHT_RATIO))
+        h = min(max(doc_h, 40), cap)
+        self.result_scroll.setFixedHeight(h)
+        self.adjustSize()
+
+    def _hide_delay(self) -> int:
+        """长文给更长的阅读时间。"""
+        if len(self.result_label.text()) >= config.LONG_TEXT_THRESHOLD:
+            return config.LONG_TEXT_HIDE_MS
+        return config.AUTO_HIDE_MS
+
     def refresh_lang_label(self) -> None:
         label = dict(config.LANGS)[self.on_lang_changed()]
         self.lang_btn.setText(f"语言: {label}")
@@ -151,7 +203,8 @@ class Bubble(QWidget):
         preview = text if len(text) <= 40 else text[:40].replace("\n", " ") + "…"
         self.hint.setText(f"{source}：{preview}")
         self.result_label.setText("点「翻译」查看结果")
-        self.adjustSize()
+        self.result_scroll.verticalScrollBar().setValue(0)
+        self._fit_result()
         self._place(pos)
         self.show()
         self.raise_()
@@ -161,7 +214,8 @@ class Bubble(QWidget):
         self.selected_text = ""
         self.hint.setText(msg)
         self.result_label.setText("首次使用需加载识别模型，稍候")
-        self.adjustSize()
+        self.result_scroll.verticalScrollBar().setValue(0)
+        self._fit_result()
         self._place(pos)
         self.show()
         self.raise_()
@@ -175,6 +229,15 @@ class Bubble(QWidget):
             x = pos.x() - self.width() - 14
         if y + self.height() > geo.bottom():
             y = pos.y() - self.height() - 14
+        self.move(max(geo.left(), x), max(geo.top(), y))
+
+    def _place_keep_visible(self) -> None:
+        """窗口因译文变长而撑大后，把它拉回屏幕可见范围内。"""
+        screen = QGuiApplication.screenAt(self.pos()) or QGuiApplication.primaryScreen()
+        geo = screen.availableGeometry()
+        p = self.pos()
+        x = min(p.x(), geo.right() - self.width())
+        y = min(p.y(), geo.bottom() - self.height())
         self.move(max(geo.left(), x), max(geo.top(), y))
 
     def do_translate(self, auto: bool = False) -> None:
@@ -198,10 +261,14 @@ class Bubble(QWidget):
 
     def _on_done(self, src: str, dst: str) -> None:
         self.result_label.setText(dst)
-        self.hide_timer.start(config.AUTO_HIDE_MS)
+        self.result_scroll.verticalScrollBar().setValue(0)
+        self._fit_result()
+        self._place_keep_visible()
+        self.hide_timer.start(self._hide_delay())
 
     def _on_failed(self, msg: str) -> None:
         self.result_label.setText(f"翻译失败：{msg[:60]}")
+        self._fit_result()
         self.hide_timer.start(config.AUTO_HIDE_MS)
 
     def copy_result(self) -> None:
@@ -209,7 +276,10 @@ class Bubble(QWidget):
         if text and text not in ("点「翻译」查看结果", "翻译中…"):
             import pyperclip
             pyperclip.copy(text)
-            self.result_label.setText("已复制到剪贴板")
+            # 只改提示行，保留译文全文，避免长文复制后内容消失
+            old_hint = self.hint.text()
+            self.hint.setText("✓ 已复制全文到剪贴板")
+            QTimer.singleShot(1200, lambda: self.hint.setText(old_hint))
 
     def enterEvent(self, event) -> None:
         self.hide_timer.stop()
