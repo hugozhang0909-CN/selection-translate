@@ -30,3 +30,11 @@ SKIP_CLASSES = {"progman", "workerw", "cabinetwclass", "shell_tabwnd_class"}
 # 是否启用第三级"合成 Ctrl+C"兜底（会占用剪贴板）。
 # 关掉后浏览器正文等无 UIA 的场景不弹浮窗，但绝不碰剪贴板。
 ENABLE_CLIPBOARD_FALLBACK = True
+
+# ---- OCR 补全（第四级）：图片/截图里选不中的文字 ----
+# 划选后三级都拿不到文本时，自动截图该矩形做 OCR
+ENABLE_OCR_FALLBACK = True
+# 截图矩形四周扩张像素，避免切掉文字边缘
+OCR_PADDING = 6
+# OCR 出文字后是否立即翻译（False 则只显示识别结果，由用户点「翻译」）
+OCR_AUTO_TRANSLATE = True

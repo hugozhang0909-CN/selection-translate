@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """核心模块自测：翻译链路 + 选区模块导入 + 配置完整性。不需要真实 GUI。"""
 
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -38,19 +39,41 @@ def test_modules_import():
 def test_gui_offscreen():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
-    from main import Bubble, App  # noqa: F401
+    from main import Bubble, App, CaptureOverlay  # noqa: F401
     app = QApplication.instance() or QApplication(sys.argv)
-    print("  PySide6 offscreen 导入与 QApplication 创建 OK")
+    print("  PySide6 offscreen 导入、QApplication / CaptureOverlay 创建 OK")
     return True
 
 
+def test_ocr():
+    from core import ocr
+    if not ocr.available():
+        print("  OCR 引擎未安装，跳过（pip install rapidocr-onnxruntime）")
+        return True
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.new("RGB", (640, 120), "white")
+    draw = ImageDraw.Draw(img)
+    font = None
+    for fp in ("C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf"):
+        try:
+            font = ImageFont.truetype(fp, 34)
+            break
+        except Exception:
+            pass
+    draw.text((16, 16), "Hello 你好世界", fill="black", font=font)
+    text = ocr.recognize_image(img)
+    print(f"  OCR 识别: {text!r}")
+    return bool(text and ("你好" in text or "Hello" in text))
+
+
 if __name__ == "__main__":
-    import os
     print("== 模块导入 ==")
     test_modules_import()
     print("== GUI(offscreen) ==")
     test_gui_offscreen()
+    print("== OCR 识别（本地模型）==")
+    ocr_ok = test_ocr()
     print("== 翻译链路（需联网）==")
     ok, total = test_translator()
     print(f"翻译: {ok}/{total} 通过")
-    sys.exit(0 if ok == total else 1)
+    sys.exit(0 if (ok == total and ocr_ok) else 1)

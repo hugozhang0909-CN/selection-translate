@@ -5,26 +5,27 @@ Windows 桌面常驻工具。核心设计：
   · pynput 全局鼠标监听只做"记坐标 + 入队"，绝不回调里做 I/O 或界面操作。
   · QTimer 轮询队列，所有界面操作回到 Qt 主线程。
   · 浮窗 Qt.Tool | 无边框 | 置顶 | 不抢焦点，出现时不打断用户输入。
-  · 翻译在 QThread 工作线程执行，网络阻塞不卡 GUI。
+  · 翻译 / OCR 都在 QThread 工作线程执行，网络与模型推理不卡 GUI。
+  · 选区四级阶梯：UIA -> WM_COPY -> Ctrl+C -> 截图 OCR（图片/截图里的字）。
 """
 
 from __future__ import annotations
 
 import queue
 import sys
-import threading
 from pathlib import Path
+
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from PySide6.QtCore import Qt, QPoint, QTimer, QThread, Signal, QObject
-from PySide6.QtGui import QCursor, QGuiApplication, QFont, QIcon, QPainter, QColor, QPen
+from PySide6.QtCore import Qt, QPoint, QRect, QTimer, QThread, Signal, QObject
+from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QColor, QPen
 from PySide6.QtWidgets import (
     QApplication, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
     QPushButton, QSystemTrayIcon, QMenu,
 )
 
-from core import config, selector
+from core import config, selector, ocr
 from core.translator import Translator
 
 APP_NAME = "划词翻译"
@@ -50,6 +51,23 @@ class TranslateWorker(QObject):
             self.failed.emit(str(exc))
 
 
+class OcrWorker(QObject):
+    """在工作线程里截取屏幕区域并 OCR（首次加载模型约 1~2 秒）。"""
+
+    done = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, bbox: tuple[int, int, int, int]) -> None:
+        super().__init__()
+        self.bbox = bbox
+
+    def run(self) -> None:
+        try:
+            self.done.emit(ocr.recognize_region(self.bbox))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class Bubble(QWidget):
     """无边框、置顶、不抢焦点的圆角浮窗。"""
 
@@ -67,10 +85,8 @@ class Bubble(QWidget):
         self.translator = translator
         self.on_lang_changed = on_lang_changed
         self.selected_text = ""
-        self.result_label: QLabel
-        self.lang_btn: QPushButton
-        self._thread: QThread | None = None
-        self._workers: list[TranslateWorker] = []
+        self._workers: list = []
+        self._threads: list[QThread] = []
         self._build_ui()
         self.hide_timer = QTimer(self)
         self.hide_timer.setSingleShot(True)
@@ -130,12 +146,28 @@ class Bubble(QWidget):
         self.refresh_lang_label()
         self.hide_timer.start(config.AUTO_HIDE_MS)
 
-    def show_near_cursor(self, text: str, pos: QPoint) -> None:
+    def show_near_cursor(self, text: str, pos: QPoint, source: str = "选中") -> None:
         self.selected_text = text
-        preview = text if len(text) <= 40 else text[:40] + "…"
-        self.hint.setText(f"选中：{preview}")
+        preview = text if len(text) <= 40 else text[:40].replace("\n", " ") + "…"
+        self.hint.setText(f"{source}：{preview}")
         self.result_label.setText("点「翻译」查看结果")
         self.adjustSize()
+        self._place(pos)
+        self.show()
+        self.raise_()
+        self.hide_timer.start(config.AUTO_HIDE_MS)
+
+    def show_loading(self, pos: QPoint, msg: str = "OCR 识别中…") -> None:
+        self.selected_text = ""
+        self.hint.setText(msg)
+        self.result_label.setText("首次使用需加载识别模型，稍候")
+        self.adjustSize()
+        self._place(pos)
+        self.show()
+        self.raise_()
+        self.hide_timer.stop()
+
+    def _place(self, pos: QPoint) -> None:
         screen = QGuiApplication.screenAt(pos) or QGuiApplication.primaryScreen()
         geo = screen.availableGeometry()
         x, y = pos.x() + 14, pos.y() + 14
@@ -144,11 +176,8 @@ class Bubble(QWidget):
         if y + self.height() > geo.bottom():
             y = pos.y() - self.height() - 14
         self.move(max(geo.left(), x), max(geo.top(), y))
-        self.show()
-        self.raise_()
-        self.hide_timer.start(config.AUTO_HIDE_MS)
 
-    def do_translate(self) -> None:
+    def do_translate(self, auto: bool = False) -> None:
         if not self.selected_text:
             return
         self.result_label.setText("翻译中…")
@@ -163,8 +192,8 @@ class Bubble(QWidget):
         worker.done.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
-        self._thread = thread
         self._workers.append(worker)
+        self._threads.append(thread)
         thread.start()
 
     def _on_done(self, src: str, dst: str) -> None:
@@ -189,6 +218,67 @@ class Bubble(QWidget):
         self.hide_timer.start(config.AUTO_HIDE_MS)
 
 
+class CaptureOverlay(QWidget):
+    """全屏半透明遮罩：拖拽框选一块屏幕区域用于 OCR。"""
+
+    captured = Signal(tuple, QPoint)  # (物理像素 bbox, 逻辑光标坐标)
+    cancelled = Signal()
+
+    def __init__(self, geo: QRect) -> None:
+        super().__init__(
+            None,
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool,
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setGeometry(geo)
+        self.setCursor(Qt.CrossCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.start: QPoint | None = None
+        self.end: QPoint | None = None
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 90))
+        if self.start and self.end:
+            rect = QRect(self.start, self.end).normalized()
+            painter.fillRect(rect, QColor(255, 255, 255, 35))
+            painter.setPen(QPen(QColor(120, 180, 255), 2))
+            painter.drawRect(rect)
+
+    def mousePressEvent(self, event) -> None:
+        self.start = event.position().toPoint()
+        self.end = self.start
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.start is not None:
+            self.end = event.position().toPoint()
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self.start is None:
+            return
+        self.end = event.position().toPoint()
+        rect = QRect(self.start, self.end).normalized()
+        self.start = self.end = None
+        self.hide()
+        if rect.width() < 8 or rect.height() < 8:
+            self.cancelled.emit()
+            return
+        dpr = QGuiApplication.primaryScreen().devicePixelRatio()
+        bbox = (
+            int(rect.x() * dpr), int(rect.y() * dpr),
+            int((rect.x() + rect.width()) * dpr),
+            int((rect.y() + rect.height()) * dpr),
+        )
+        self.captured.emit(bbox, event.globalPosition().toPoint())
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key_Escape:
+            self.hide()
+            self.cancelled.emit()
+
+
 class App(QObject):
     def __init__(self, qapp: QApplication) -> None:
         super().__init__()
@@ -198,6 +288,8 @@ class App(QObject):
         self.bubble = Bubble(self.translator, self.lang_state)
         self.evq: queue.Queue = queue.Queue()
         self.press_pos: tuple[int, int] | None = None
+        self.overlay: CaptureOverlay | None = None
+        self._ocr_threads: list[QThread] = []
 
         self._setup_tray()
         self._start_mouse_listener()
@@ -215,11 +307,13 @@ class App(QObject):
 
     def _setup_tray(self) -> None:
         self.tray = QSystemTrayIcon(self._make_icon(), self)
-        self.tray.setToolTip(f"{APP_NAME}（划词自动翻译）")
+        self.tray.setToolTip(f"{APP_NAME}（划词 / 截图 OCR 翻译）")
         menu = QMenu()
         menu.addAction("划词翻译已启用").setEnabled(False)
         menu.addSeparator()
-        about = menu.addAction("说明：选中文字松手即弹出翻译条；点「语言」切换目标语种")
+        menu.addAction("截图 OCR 翻译", self.start_capture)
+        menu.addSeparator()
+        about = menu.addAction("说明：划选文字或截图里的字，松手即弹出翻译条")
         about.setEnabled(False)
         menu.addSeparator()
         menu.addAction("退出", self.qapp.quit)
@@ -252,9 +346,9 @@ class App(QObject):
             if pressed:
                 self.press_pos = (x, y)
             elif self.press_pos is not None:
-                dx = abs(x - self.press_pos[0])
-                dy = abs(y - self.press_pos[1])
-                self.evq.put(("up", x, y, dx + dy))
+                px, py = self.press_pos
+                dx, dy = abs(x - px), abs(y - py)
+                self.evq.put(("up", x, y, px, py, dx + dy))
                 self.press_pos = None
 
         listener = mouse.Listener(on_click=on_click)
@@ -263,24 +357,83 @@ class App(QObject):
 
     def _poll_events(self) -> None:
         try:
-            kind, x, y, dist = self.evq.get_nowait()
+            kind, x, y, px, py, dist = self.evq.get_nowait()
         except queue.Empty:
             return
         if kind != "up" or dist < config.DRAG_THRESHOLD:
             return
-        # 跳过终端/资源管理器/桌面（同步小延迟让选区稳定）
-        QTimer.singleShot(config.SELECT_SETTLE_MS, lambda: self._try_show(x, y))
+        QTimer.singleShot(
+            config.SELECT_SETTLE_MS,
+            lambda: self._try_show(x, y, px, py),
+        )
 
-    def _try_show(self, x: int, y: int) -> None:
+    def _try_show(self, x: int, y: int, px: int, py: int) -> None:
         try:
             if selector.should_skip():
                 return
             text = selector.read_selection()
         except Exception:
+            text = None
+        if text and text.strip():
+            self.bubble.show_near_cursor(text.strip(), QPoint(x, y))
             return
-        if not text or not text.strip():
+        # 第四级：拿不到文本选区 —— 多半是图片/截图里的字，截图该矩形做 OCR
+        if config.ENABLE_OCR_FALLBACK and ocr.available():
+            pad = config.OCR_PADDING
+            bbox = (min(px, x) - pad, min(py, y) - pad,
+                    max(px, x) + pad, max(py, y) + pad)
+            self._start_ocr(bbox, QPoint(x, y))
+
+    def start_capture(self) -> None:
+        """托盘「截图 OCR 翻译」：全屏框选区域。"""
+        if not ocr.available():
+            self.bubble.show_loading(QCursor_pos(), "未安装 OCR 引擎")
+            self.bubble.result_label.setText("请先 pip install rapidocr-onnxruntime")
             return
-        self.bubble.show_near_cursor(text.strip(), QPoint(x, y))
+        self.bubble.hide()
+        geo = QGuiApplication.primaryScreen().virtualGeometry()
+        self.overlay = CaptureOverlay(geo)
+        self.overlay.captured.connect(self._on_captured)
+        self.overlay.show()
+        self.overlay.raise_()
+        self.overlay.setFocus()
+
+    def _on_captured(self, bbox: tuple[int, int, int, int], pos: QPoint) -> None:
+        QTimer.singleShot(60, lambda: self._start_ocr(bbox, pos))
+
+    def _start_ocr(self, bbox: tuple[int, int, int, int], pos: QPoint) -> None:
+        self.bubble.show_loading(pos)
+        worker = OcrWorker(bbox)
+        thread = QThread(self)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.done.connect(lambda t: self._on_ocr_done(t, pos))
+        worker.failed.connect(self._on_ocr_failed)
+        worker.done.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(thread.deleteLater)
+        self._ocr_threads.append(thread)
+        thread.start()
+
+    def _on_ocr_done(self, text: str, pos: QPoint) -> None:
+        if not text:
+            self.bubble.hint.setText("OCR 未识别到文字")
+            self.bubble.result_label.setText("请用「截图 OCR 翻译」框选含文字的区域")
+            self.bubble.hide_timer.start(config.AUTO_HIDE_MS)
+            return
+        self.bubble.show_near_cursor(text, pos, source="OCR")
+        if config.OCR_AUTO_TRANSLATE:
+            self.bubble.do_translate()
+
+    def _on_ocr_failed(self, msg: str) -> None:
+        self.bubble.hint.setText("OCR 失败")
+        self.bubble.result_label.setText(msg[:80])
+        self.bubble.hide_timer.start(config.AUTO_HIDE_MS)
+
+
+def QCursor_pos() -> QPoint:
+    from PySide6.QtGui import QCursor
+    return QCursor.pos()
 
 
 def main() -> None:

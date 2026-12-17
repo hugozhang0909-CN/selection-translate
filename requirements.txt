@@ -4,3 +4,5 @@ pyperclip>=1.8
 uiautomation>=2.0
 # 可选：第二级 WM_COPY 读取（不装则自动跳过该级，不影响主流程）
 pywin32>=306
+# OCR 补全（截图式文字）：离线、自带模型、无需 Key。不装则图片场景不弹窗
+rapidocr-onnxruntime>=1.2
