@@ -11,8 +11,10 @@ Windows 桌面常驻工具。核心设计：
 
 from __future__ import annotations
 
+import ctypes
 import queue
 import sys
+from ctypes import wintypes
 from pathlib import Path
 
 
@@ -506,7 +508,32 @@ def QCursor_pos() -> QPoint:
     return QCursor.pos()
 
 
+# 命名 Mutex：操作系统级单实例保证，进程退出（正常/崩溃）自动释放，
+# 不会像 PID 文件那样残留"假存活"。句柄必须存在模块全局，防止被 GC 释放。
+_SINGLE_INSTANCE_MUTEX = None
+
+
+def acquire_single_instance() -> bool:
+    """返回 True=本进程是唯一实例可继续；False=已有实例在运行。"""
+    global _SINGLE_INSTANCE_MUTEX
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.GetLastError.restype = wintypes.DWORD
+    name = "Local\\SelectionTranslate_SingleInstance"
+    handle = kernel32.CreateMutexW(None, False, name)
+    ERROR_ALREADY_EXISTS = 183
+    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(handle)
+        return False
+    _SINGLE_INSTANCE_MUTEX = handle  # 保持引用，进程生命期内不释放
+    return True
+
+
 def main() -> None:
+    if not acquire_single_instance():
+        # 已有实例在托盘运行，本进程静默退出即可
+        return
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
     app = App(qapp)
