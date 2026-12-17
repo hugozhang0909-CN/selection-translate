@@ -67,13 +67,15 @@ python main.py
 
 > 排障：若双击后托盘没有出现图标，打开项目根目录的 `launch.log` 查看具体原因——日志会记录「[VBS]/[BAT] triggered」确认脚本已执行、「启动成功 / 已有实例 / 秒退 / 依赖缺失」等结果。`launcher.py` 也可单独运行：`python launcher.py`。
 
-开机自启（后台无窗口）：
+开机自启（后台无窗口，走已验证可靠的 `launcher.py` 链路）：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup_autostart.ps1
+python scripts\autostart.py install
 ```
 
-取消自启：上面命令加 `-Remove`。
+查看状态：`python scripts\autostart.py status`；取消自启：`python scripts\autostart.py remove`。
+
+> 自启项是一个放在系统「启动」文件夹里的 VBS，登录后自动调用本项目的 `launcher.py`（无黑框 + 写 `launch.log` + Mutex 防重复），与手动双击 `启动.vbs` 完全同一条链路。旧的 `setup_autostart.ps1` 保留但已不推荐（它走 pythonw 直连 main.py，故障无日志）。
 
 ## 使用
 

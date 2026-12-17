@@ -399,9 +399,12 @@ class App(QObject):
         self.press_pos: tuple[int, int] | None = None
         self.overlay: CaptureOverlay | None = None
         self._ocr_threads: list[QThread] = []
+        self._mouse_listener = None  # 保存引用，退出时必须 stop() 卸载全局鼠标钩子
 
         self._setup_tray()
         self._start_mouse_listener()
+        # 退出前主动收尾：卸载鼠标钩子 + 停止所有后台线程，避免卡顿
+        qapp.aboutToQuit.connect(self.cleanup)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll_events)
@@ -463,6 +466,7 @@ class App(QObject):
         listener = mouse.Listener(on_click=on_click)
         listener.daemon = True
         listener.start()
+        self._mouse_listener = listener
 
     def _poll_events(self) -> None:
         try:
@@ -560,6 +564,51 @@ class App(QObject):
         self.bubble.result_label.setText(msg[:80])
         self.bubble.hide_timer.start(config.AUTO_HIDE_MS)
 
+    def cleanup(self) -> None:
+        """退出前收尾：卸载全局鼠标钩子、停止定时器与后台线程。
+
+        pynput 在 Windows 上通过 WH_MOUSE_LL 低级钩子监听鼠标。若不显式 stop()，
+        钩子会残留到进程真正结束；系统在该钩子超时窗口内会出现全局输入卡顿。
+        这里在 aboutToQuit 时主动卸载，是消除"退出卡顿数秒"的关键。
+        """
+        # 1) 停定时器，避免退出过程中再触发划词轮询
+        try:
+            self.timer.stop()
+        except Exception:
+            pass
+        try:
+            self.bubble.hide_timer.stop()
+        except Exception:
+            pass
+
+        # 2) 卸载全局鼠标钩子（关键）。stop() 会等待监听线程退出。
+        listener = getattr(self, "_mouse_listener", None)
+        if listener is not None:
+            try:
+                listener.stop()  # 通知 pynput 卸载 WH_MOUSE_LL
+            except Exception:
+                pass
+            try:
+                # 等待监听线程真正结束，最多 1 秒，避免极端情况卡住退出
+                thread = getattr(listener, "_thread", None)
+                if thread is not None and thread.is_alive():
+                    thread.join(timeout=1.0)
+            except Exception:
+                pass
+            self._mouse_listener = None
+
+        # 3) 停止所有后台 QThread（OCR / 翻译）并等待其结束
+        threads = list(getattr(self, "_ocr_threads", [])) + list(
+            getattr(self.bubble, "_threads", [])
+        )
+        for t in threads:
+            try:
+                if t.isRunning():
+                    t.quit()
+                    t.wait(1500)
+            except Exception:
+                pass
+
 
 def QCursor_pos() -> QPoint:
     from PySide6.QtGui import QCursor
@@ -595,7 +644,13 @@ def main() -> None:
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
     app = App(qapp)
-    sys.exit(qapp.exec())
+    try:
+        code = qapp.exec()
+    finally:
+        # 兜底：即使 aboutToQuit 因异常情况未触发，也要卸载鼠标钩子/停线程，
+        # 否则残留的 WH_MOUSE_LL 会让系统输入卡顿数秒。cleanup 幂等，可重复调用。
+        app.cleanup()
+    sys.exit(code)
 
 
 if __name__ == "__main__":
