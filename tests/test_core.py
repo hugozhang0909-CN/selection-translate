@@ -33,10 +33,17 @@ def test_translator():
 
 def test_modules_import():
     from core import config, selector  # noqa: F401
-    from core.config import LANGS, DEFAULT_LANG
+    from core.config import LANGS, DEFAULT_LANG, QUICK_LANGS
     assert any(code == DEFAULT_LANG for code, _ in LANGS)
     assert any(code == "zh" for code, _ in LANGS), "缺少中文目标语言"
+    # 三个固定快捷按钮：中文/英文/西语
+    assert [(c, n) for c, n in QUICK_LANGS] == [
+        ("zh", "中文"), ("en", "英文"), ("es", "西语")
+    ], "快捷语言按钮配置不符"
+    for code, _ in QUICK_LANGS:
+        assert any(code == c for c, _ in LANGS), f"快捷语言 {code} 不在 LANGS 中"
     print(f"  配置语言数: {len(LANGS)}, 默认: {DEFAULT_LANG}, 含中文: True")
+    print(f"  快捷按钮: {[(c, n) for c, n in QUICK_LANGS]}")
     print(f"  selector 导入 OK, foreground_info: {selector.foreground_info()}")
     return True
 

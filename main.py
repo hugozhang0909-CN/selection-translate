@@ -144,44 +144,55 @@ class Bubble(QWidget):
         self.result_scroll.setMinimumWidth(config.BUBBLE_CONTENT_WIDTH)
         self.result_scroll.setMaximumWidth(config.BUBBLE_CONTENT_WIDTH)
 
-        # 底部按钮：语言=雾蓝 / 翻译=薄荷绿主按钮 / 复制、关闭=浅灰
+        # 底部按钮：三个固定语言按钮（中文/英文/西语，点击即切换并重译）
+        # + 复制、关闭
         row = QHBoxLayout()
-        row.setSpacing(8)
-        self.lang_btn = QPushButton("语言: 英")
-        self.lang_btn.clicked.connect(self.cycle_lang)
-        translate_btn = QPushButton("翻译")
-        translate_btn.clicked.connect(self.do_translate)
-        copy_btn = QPushButton("复制")
-        copy_btn.clicked.connect(self.copy_result)
-        close_btn = QPushButton("✕")
-        close_btn.setMaximumWidth(30)
-        close_btn.clicked.connect(self.hide)
+        row.setSpacing(6)
 
         base = (
-            "QPushButton{border:0;border-radius:8px;padding:7px 12px;"
+            "QPushButton{border:0;border-radius:8px;padding:7px 11px;"
             "font-size:13px;font-weight:600;}"
         )
-        self.lang_btn.setStyleSheet(
-            base + "QPushButton{background:#e0f2fe;color:#0369a1;}"
-            "QPushButton:hover{background:#bae6fd;}"
-        )
-        translate_btn.setStyleSheet(
+        self._lang_active_style = (
             base + "QPushButton{background:#0d9488;color:#ffffff;}"
             "QPushButton:hover{background:#0f766e;}"
         )
+        self._lang_idle_style = (
+            base + "QPushButton{background:#e0f2fe;color:#0369a1;}"
+            "QPushButton:hover{background:#bae6fd;}"
+        )
+
+        # 三个语言按钮固定常驻；点击 set_lang 直接切换并立即重译
+        self._lang_buttons: dict[str, QPushButton] = {}
+        for code, label in config.QUICK_LANGS:
+            btn = QPushButton(label)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, c=code: self.set_lang(c))
+            self._lang_buttons[code] = btn
+            row.addWidget(btn)
+
+        row.addStretch(1)
+
+        copy_btn = QPushButton("复制")
+        copy_btn.clicked.connect(self.copy_result)
         copy_btn.setStyleSheet(
             base + "QPushButton{background:#f1f5f9;color:#334155;}"
             "QPushButton:hover{background:#e2e8f0;}"
         )
+        copy_btn.setCursor(Qt.PointingHandCursor)
+        row.addWidget(copy_btn)
+
+        close_btn = QPushButton("✕")
+        close_btn.setMaximumWidth(30)
+        close_btn.clicked.connect(self.hide)
         close_btn.setStyleSheet(
             base + "QPushButton{background:#f1f5f9;color:#64748b;}"
             "QPushButton:hover{background:#e2e8f0;}"
         )
-        for b in (self.lang_btn, translate_btn, copy_btn, close_btn):
-            b.setCursor(Qt.PointingHandCursor)
-            row.addWidget(b)
+        close_btn.setCursor(Qt.PointingHandCursor)
+        row.addWidget(close_btn)
         root.addLayout(row)
-        self.refresh_lang_label()
+        self._refresh_lang_buttons()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -228,14 +239,21 @@ class Bubble(QWidget):
             return config.LONG_TEXT_HIDE_MS
         return config.AUTO_HIDE_MS
 
-    def refresh_lang_label(self) -> None:
-        label = dict(config.LANGS)[self.on_lang_changed()]
-        self.lang_btn.setText(f"语言: {label}")
+    def _refresh_lang_buttons(self) -> None:
+        """高亮当前目标语言对应的快捷按钮。"""
+        current = self.on_lang_changed()
+        for code, btn in self._lang_buttons.items():
+            btn.setStyleSheet(
+                self._lang_active_style if code == current else self._lang_idle_style
+            )
 
-    def cycle_lang(self) -> None:
-        self.on_lang_changed(cycle=True)
-        self.refresh_lang_label()
+    def set_lang(self, code: str) -> None:
+        """点击语言按钮：切换目标语言，并立即重新翻译当前选中的文字。"""
+        self.on_lang_changed(set_lang=code)
+        self._refresh_lang_buttons()
         self.hide_timer.start(config.AUTO_HIDE_MS)
+        if self.selected_text:
+            self.do_translate()
 
     def show_near_cursor(self, text: str, pos: QPoint, source: str = "选中") -> None:
         self.selected_text = text
@@ -410,8 +428,11 @@ class App(QObject):
         self.timer.timeout.connect(self._poll_events)
         self.timer.start(30)
 
-    def lang_state(self, cycle: bool = False) -> str:
-        if cycle:
+    def lang_state(self, cycle: bool = False, set_lang: str | None = None) -> str:
+        if set_lang is not None:
+            if set_lang in dict(config.LANGS):
+                self.current_lang = set_lang
+        elif cycle:
             codes = [c for c, _ in config.LANGS]
             idx = codes.index(self.current_lang) if self.current_lang in codes else 0
             self.current_lang = codes[(idx + 1) % len(codes)]
